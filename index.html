@@ -1,0 +1,607 @@
+<!doctype html>
+<html lang="en">
+<head>
+<script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.22.0/dist/tf.min.js"></script>
+<script src="engine.js"></script>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Steel Defect Finder – surface inspection</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Crect width='40' height='40' rx='9' fill='%230f2430'/%3E%3Crect x='6' y='14' width='28' height='12' rx='2' fill='none' stroke='%23fff' stroke-width='2.5'/%3E%3Ccircle cx='26' cy='20' r='5' fill='none' stroke='%23ff7a66' stroke-width='2.5'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600&family=Barlow+Semi+Condensed:wght@500;600;700&display=swap" rel="stylesheet">
+<style>
+:root{
+  --bg:#edf0f3; --surface:#fff; --soft:#f5f7f9; --ink:#0f1c25; --muted:#586774; --line:#d6dde3;
+  --nav:#0f2430; --nav-ink:#dbe5eb; --accent:#0a6c8f; --accent-ink:#fff;
+  --bad:#c0291b; --bad-bg:#fde8e5; --ok:#16764b; --ok-bg:#dcf2e5;
+  --bay:#080b0e; --bay-line:#26303a; --bay-ink:#8e9ba7;
+  --head:"Barlow Semi Condensed","Arial Narrow",system-ui,sans-serif;
+  --body:"Barlow",system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+  --shadow:0 1px 2px rgba(15,28,37,.06),0 8px 24px -12px rgba(15,28,37,.18);
+}
+@media (prefers-color-scheme:dark){:root{
+  --bg:#0c1115; --surface:#141b21; --soft:#1a232b; --ink:#e7ecf0; --muted:#94a2ad; --line:#26323c;
+  --nav:#081017; --accent:#52b4dd; --accent-ink:#04121a;
+  --bad:#ff8672; --bad-bg:#3b1a16; --ok:#55d0a0; --ok-bg:#12302a; --shadow:none;
+}}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth;scroll-padding-top:72px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 var(--body);-webkit-font-smoothing:antialiased}
+:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+.wrap{max-width:1240px;margin:0 auto;padding:0 24px}
+.hidden{display:none!important}
+
+/* top bar */
+header{background:var(--nav);color:var(--nav-ink);position:sticky;top:0;z-index:20;border-bottom:1px solid rgba(255,255,255,.08)}
+header .wrap{display:flex;align-items:center;gap:28px;height:62px}
+.brand{display:flex;align-items:center;gap:11px;font:700 1.25rem/1 var(--head);color:#fff;letter-spacing:.01em;text-decoration:none}
+.brand svg{width:34px;height:34px}
+nav{display:flex;gap:4px}
+nav a{color:var(--nav-ink);text-decoration:none;font-weight:500;font-size:.94rem;padding:8px 12px;border-radius:6px}
+nav a:hover{background:rgba(255,255,255,.08);color:#fff}
+.sys{margin-left:auto;display:flex;gap:9px;align-items:center;font-size:.88rem;padding:6px 14px;border:1px solid rgba(255,255,255,.16);border-radius:999px}
+.dot{width:8px;height:8px;border-radius:50%;background:#8a97a2}
+.dot.on{background:#3ddc97;box-shadow:0 0 0 4px rgba(61,220,151,.18)} .dot.off{background:#ff6b5a;box-shadow:0 0 0 4px rgba(255,107,90,.18)}
+@media (max-width:760px){nav{display:none}.sys{max-width:60vw}#sys{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}}
+
+/* hero */
+h1{font:700 clamp(2rem,4.2vw,3rem)/1.06 var(--head);margin:0 0 12px;color:#fff;letter-spacing:-.005em;max-width:20ch}
+.hero p{margin:0;color:#aebdc7;font-size:1.08rem;max-width:58ch}
+.kpis{display:grid;grid-template-columns:repeat(3,1fr);background:var(--surface);border-radius:12px;box-shadow:var(--shadow);border:1px solid var(--line)}
+.kpis div{padding:16px 18px;display:flex;flex-direction:column;gap:2px}
+.kpis div+div{border-left:1px solid var(--line)}
+.kpis b{font:700 2.1rem/1 var(--head);font-variant-numeric:tabular-nums}
+.kpis span{color:var(--muted);font-size:.88rem;font-weight:500}
+.kpis .k-bad b{color:var(--bad)} .kpis .k-ok b{color:var(--ok)}
+
+/* workspace */
+.work{display:grid;grid-template-columns:minmax(0,1.7fr) minmax(300px,1fr);gap:24px;align-items:start;padding-bottom:8px}
+@media (max-width:980px){.work{grid-template-columns:1fr}}
+.col{display:flex;flex-direction:column;gap:24px;min-width:0}
+.side{position:sticky;top:86px}
+@media (max-width:980px){.side{position:static}}
+.panel{background:var(--surface);border:1px solid var(--line);border-radius:12px;box-shadow:var(--shadow);padding:20px 22px}
+.panel h2{font:600 1.2rem/1.2 var(--head);margin:0 0 14px}
+.panel-head{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:14px}
+.panel-head h2{margin:0}
+
+/* scan bay */
+.viewer{padding:0;overflow:hidden}
+.bay{background:var(--bay);position:relative;overflow:hidden}
+.ruler{height:24px;position:relative;border-bottom:1px solid var(--bay-line);color:var(--bay-ink);font-size:.72rem;
+  background:repeating-linear-gradient(90deg,var(--bay-line) 0 1px,transparent 1px 2%)}
+.ruler span{position:absolute;top:6px;padding:0 5px;font-variant-numeric:tabular-nums;background:var(--bay)}
+.stage{position:relative;aspect-ratio:1600/256;display:grid;place-items:center}
+.stage img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;display:block}
+#drop{position:absolute;inset:0;display:grid;place-items:center;text-align:center;color:var(--bay-ink);cursor:pointer;padding:12px;
+  border:1.5px dashed #3a4854;margin:12px;border-radius:8px;transition:border-color .15s,background .15s}
+#drop.over,#drop:hover{border-color:var(--accent);background:rgba(82,180,221,.07)}
+#drop strong{display:block;color:#eef3f6;font:600 1.2rem var(--head);margin-bottom:4px}
+#drop small{display:block}
+.scanline{position:absolute;top:0;bottom:0;width:3px;left:0;background:#52b4dd;box-shadow:0 0 18px 6px rgba(82,180,221,.5);display:none}
+.stage.busy .scanline{display:block;animation:sweep 1.1s ease-in-out infinite alternate}
+@keyframes sweep{to{left:calc(100% - 3px)}}
+@media (prefers-reduced-motion:reduce){.stage.busy .scanline{animation:none;left:50%}.spin{animation:none}}
+@media (max-width:700px){.bay{overflow-x:auto}.bay .stage,.bay .ruler{min-width:760px}}
+.toolbar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;padding:12px 16px;border-top:1px solid var(--line);background:var(--soft)}
+.tabs{display:inline-flex;gap:2px;padding:3px;background:var(--line);border-radius:9px;flex-wrap:wrap}
+.tabs button{border:0;background:transparent;color:var(--muted);padding:6px 13px;border-radius:7px;font-weight:500}
+.tabs button:hover{color:var(--ink)}
+.tabs button[aria-selected=true]{background:var(--surface);color:var(--ink);box-shadow:0 1px 3px rgba(0,0,0,.16)}
+.push{margin-left:auto;display:flex;gap:8px;flex-wrap:wrap}
+
+button{font:inherit;font-weight:500;border:1px solid var(--line);background:var(--surface);color:var(--ink);border-radius:8px;padding:8px 15px;cursor:pointer;transition:border-color .12s,background .12s}
+button:hover:not(:disabled){border-color:var(--accent)}
+button.primary{background:var(--accent);border-color:var(--accent);color:var(--accent-ink);font-weight:600}
+button.primary:hover:not(:disabled){filter:brightness(1.08)}
+button:disabled{opacity:.45;cursor:not-allowed}
+
+/* result */
+.verdict{display:flex;flex-direction:column;gap:16px}
+.vword{align-self:flex-start;font:700 clamp(1.7rem,3vw,2.2rem)/1 var(--head);padding:10px 18px;border-radius:8px}
+.vword.bad{background:var(--bad-bg);color:var(--bad)} .vword.ok{background:var(--ok-bg);color:var(--ok)} .vword.idle{background:var(--soft);color:var(--muted)}
+.track{position:relative;height:10px;background:var(--line);border-radius:999px}
+.fill{position:absolute;inset:0 auto 0 0;border-radius:999px;background:var(--accent);width:0;transition:width .35s}
+.tick{position:absolute;top:-5px;width:2px;height:20px;background:var(--ink)}
+.meter small{display:block;margin-top:9px;color:var(--muted);font-size:.88rem;font-variant-numeric:tabular-nums}
+.note{color:var(--muted);font-size:.92rem;margin:12px 0 0}
+.note:empty{display:none}
+.err{color:var(--bad);font-weight:600}
+#regions{margin-top:14px}
+
+table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
+th,td{text-align:left;padding:10px 10px;border-bottom:1px solid var(--line);font-size:.93rem}
+th{color:var(--muted);font-weight:600;font-size:.82rem;background:var(--soft)}
+tr.row{cursor:pointer} tr.row:hover td{background:color-mix(in srgb,var(--accent) 7%,transparent)}
+tr.row[aria-current=true] td{background:color-mix(in srgb,var(--accent) 13%,transparent)}
+tr.row[aria-current=true] td:first-child{box-shadow:inset 3px 0 0 var(--accent)}
+.chip{display:inline-block;font-weight:600;font-size:.8rem;padding:2px 10px;border-radius:999px}
+.chip.bad{background:var(--bad-bg);color:var(--bad)} .chip.ok{background:var(--ok-bg);color:var(--ok)} .chip.wait{background:var(--soft);color:var(--muted)}
+.empty{color:var(--muted);margin:0;padding:6px 0}
+.tablewrap{overflow-x:auto}
+.spin{display:inline-block;width:12px;height:12px;border:2px solid var(--line);border-top-color:var(--accent);border-radius:50%;animation:s .8s linear infinite;vertical-align:-2px;margin-right:6px}
+@keyframes s{to{transform:rotate(360deg)}}
+
+/* settings */
+label{display:flex;justify-content:space-between;font-weight:600;margin:18px 0 6px}
+label:first-of-type{margin-top:0}
+label span{font-weight:500;color:var(--accent);font-variant-numeric:tabular-nums}
+input[type=range]{width:100%;accent-color:var(--accent)}
+select{font:inherit;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--surface);color:var(--ink);width:100%}
+.hint{color:var(--muted);font-size:.87rem;margin-top:4px}
+.presets{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+.presets button{padding:5px 12px;font-size:.88rem}
+
+/* how it works */
+.how{margin-top:24px}
+.lead{margin:-6px 0 18px;color:var(--muted);max-width:70ch}
+h3{font:600 1.02rem var(--head);margin:26px 0 12px}
+main>.panel{margin-top:24px}
+.stats{display:grid;grid-template-columns:repeat(2,1fr);gap:12px}
+.stats div{background:var(--soft);border-radius:10px;padding:14px 16px;display:flex;flex-direction:column}
+.stats b{font:700 1.9rem/1.1 var(--head);font-variant-numeric:tabular-nums}
+.stats span{color:var(--muted);font-size:.88rem}
+.stats.three{grid-template-columns:repeat(3,1fr)}
+.perf{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:24px;align-items:center}
+.cm{display:grid;grid-template-columns:auto 1fr 1fr;gap:6px;font-size:.85rem}
+.cm-h{color:var(--muted);font-weight:600;display:flex;align-items:center;justify-content:center;text-align:center;padding:4px}
+.cm-h.side-l{justify-content:flex-end;text-align:right}
+.cm-c{border-radius:8px;padding:14px 8px;text-align:center;display:flex;flex-direction:column}
+.cm-c b{font:700 1.5rem/1.1 var(--head);font-variant-numeric:tabular-nums}
+.cm-c.ok{background:var(--ok-bg);color:var(--ok)} .cm-c.bad{background:var(--bad-bg);color:var(--bad)}
+.cm-c.warn{background:color-mix(in srgb,#e8a317 20%,var(--surface));color:var(--ink)}
+.models{display:flex;flex-direction:column;gap:12px}
+.m{display:grid;grid-template-columns:minmax(150px,1.2fr) minmax(0,2fr) 70px 88px;gap:14px;align-items:center;font-size:.93rem}
+.mn small{color:var(--muted)}
+.bar{height:10px;background:var(--line);border-radius:999px;overflow:hidden}
+.bar i{display:block;height:100%;background:var(--muted);border-radius:999px}
+.m.best .bar i{background:var(--accent)} .m.best .mn{font-weight:600}
+.mv{font-variant-numeric:tabular-nums;font-weight:600} .mm{color:var(--muted);text-align:right}
+.types{display:flex;flex-direction:column;gap:10px}
+.types div{display:grid;grid-template-columns:80px 1fr 56px;gap:14px;align-items:center;font-size:.93rem}
+.types .bar i{background:var(--accent)} .types em{font-style:normal;font-variant-numeric:tabular-nums;text-align:right;color:var(--muted)}
+.limits{margin:0;padding-left:20px;display:flex;flex-direction:column;gap:10px;max-width:80ch}
+@media (max-width:900px){.perf{grid-template-columns:1fr}.m{grid-template-columns:1fr 70px;}.m .bar{grid-column:1/-1;order:3}.mm{text-align:left}.stats.three{grid-template-columns:1fr}}
+
+.how ol{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:26px 22px;counter-reset:st}
+@media (max-width:900px){.how ol{grid-template-columns:1fr 1fr}} @media (max-width:520px){.how ol{grid-template-columns:1fr}}
+.how li{counter-increment:st;position:relative;padding-left:46px}
+.how li::before{content:counter(st);position:absolute;left:0;top:0;width:32px;height:32px;border-radius:50%;background:var(--nav);color:#fff;display:grid;place-items:center;font:700 .95rem var(--head)}
+.how b{font:600 1.08rem var(--head);display:block;margin:2px 0 4px}
+.how p{margin:0;color:var(--muted);font-size:.93rem}
+.specs{display:flex;gap:28px;flex-wrap:wrap;margin-top:22px;padding-top:16px;border-top:1px solid var(--line);color:var(--muted);font-size:.9rem}
+.specs b{color:var(--ink);font-weight:600}
+#printarea{display:none}
+@media print{
+  body{background:#fff;color:#000} header,.hero,main,footer{display:none!important}
+  #printarea{display:block;padding:0;font-size:11pt}
+  #printarea h1{font-size:20pt;margin:0 0 4px;color:#000} #printarea .meta{color:#444;margin-bottom:14px}
+  #printarea .item{break-inside:avoid;border-top:1px solid #999;padding:10px 0}
+  #printarea img{width:100%;height:auto;border:1px solid #999}
+  #printarea .v{font-weight:700} #printarea .v.bad{color:#b00020} #printarea .v.ok{color:#116b3e}
+  #printarea table{font-size:9.5pt}
+}
+
+/* ===== pro polish ===== */
+header{background:color-mix(in srgb,var(--nav) 92%,transparent);backdrop-filter:blur(10px)}
+.hero{background:radial-gradient(900px 340px at 85% -10%,rgba(82,180,221,.18),transparent 70%),repeating-linear-gradient(0deg,rgba(255,255,255,.015) 0 1px,transparent 1px 4px),var(--nav);padding:56px 0 0;overflow:hidden}
+.hero .wrap{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr);gap:28px 40px;align-items:end}
+.hero-text{padding-bottom:8px}
+h1{font-size:clamp(2.2rem,4.6vw,3.4rem);max-width:17ch;letter-spacing:-.012em}
+.hero p{font-size:1.12rem;line-height:1.6}
+.cta{display:flex;gap:12px;flex-wrap:wrap;margin-top:26px}
+.btn{display:inline-block;text-decoration:none;font-weight:600;padding:11px 20px;border-radius:9px;border:1px solid transparent}
+.btn.primary{background:#52b4dd;color:#04121a} .btn.primary:hover{background:#7cc8e9}
+.btn.ghost{color:#e3edf3;border-color:rgba(255,255,255,.28)} .btn.ghost:hover{background:rgba(255,255,255,.08)}
+.kpis{background:rgba(255,255,255,.06);border-color:rgba(255,255,255,.14);color:#fff;box-shadow:none;backdrop-filter:blur(6px)}
+.kpis div+div{border-left-color:rgba(255,255,255,.14)} .kpis span{color:#a9bac5}
+.kpis .k-bad b{color:#ff9a8a} .kpis .k-ok b{color:#5fe0ae}
+.strip{grid-column:1/-1;margin:20px 0 0;border-radius:14px 14px 0 0;overflow:hidden;border:1px solid rgba(255,255,255,.12);border-bottom:0;line-height:0;box-shadow:0 -10px 40px rgba(0,0,0,.25)}
+.strip svg{width:100%;height:auto;max-height:240px;display:block}
+.ring{opacity:0;animation:pop .6s 1.3s forwards}
+.scan{animation:swp 1.5s .2s ease-in-out forwards;opacity:.9;filter:drop-shadow(0 0 8px #52b4dd)}
+@keyframes pop{from{opacity:0}to{opacity:1}}
+@keyframes swp{0%{transform:translateX(0);opacity:1}90%{opacity:1}100%{transform:translateX(1596px);opacity:0}}
+@media (prefers-reduced-motion:reduce){.ring{animation:none;opacity:1}.scan{display:none}}
+@media (max-width:900px){.hero .wrap{grid-template-columns:1fr}.hero{padding-top:36px}}
+main{padding-top:28px}
+.panel{border-radius:14px;padding:24px 26px}
+.panel h2{font-size:1.3rem;letter-spacing:.002em;padding-bottom:12px;border-bottom:1px solid var(--line);margin-bottom:18px}
+.panel-head{border-bottom:1px solid var(--line);padding-bottom:12px;margin-bottom:6px}
+.panel-head h2{border:0;padding:0}
+.viewer{padding:0}
+.stats div{border:1px solid var(--line);background:var(--surface)}
+.stats b{color:var(--accent)}
+.how li::before{background:var(--accent);color:var(--accent-ink)}
+th{text-transform:none;letter-spacing:.01em}
+button{border-radius:9px}
+footer{background:var(--nav);color:#9fb0bb;font-size:.92rem;margin-top:56px;padding:40px 0 34px}
+.foot{display:grid;grid-template-columns:1.4fr 1fr 1.4fr;gap:36px}
+.foot p{margin:8px 0 0;max-width:42ch;line-height:1.6}
+.foot b{display:block;color:#fff;font-weight:600;margin-bottom:8px}
+.foot a{display:block;color:#9fb0bb;text-decoration:none;padding:3px 0} .foot a:hover{color:#fff}
+.fb{color:#fff;font:700 1.2rem var(--head)}
+@media (max-width:760px){.foot{grid-template-columns:1fr;gap:24px}}
+</style>
+</head>
+<body>
+<header>
+  <div class="wrap">
+    <a class="brand" href="#top">
+      <svg viewBox="0 0 40 40" aria-hidden="true"><rect width="40" height="40" rx="9" fill="#173544"/><rect x="6" y="14" width="28" height="12" rx="2" fill="none" stroke="#fff" stroke-width="2.5"/><circle cx="26" cy="20" r="5" fill="none" stroke="#ff7a66" stroke-width="2.5"/></svg>
+      Steel Defect Finder
+    </a>
+    <nav aria-label="Sections"><a href="#inspect">Inspect</a><a href="#batch">Batch report</a><a href="#how">How it works</a><a href="#data">Data</a></nav>
+    <div class="sys" role="status" aria-live="polite"><span class="dot" id="dot"></span><span id="sys">Connecting…</span></div>
+  </div>
+</header>
+
+<section class="hero" id="top">
+  <div class="wrap">
+    <div class="hero-text">
+      <h1>Steel surface inspection, checked in seconds.</h1>
+      <p>Add one strip image or a batch of up to 20. Each strip is marked normal or defective, and any defect found is circled for an inspector to verify.</p>
+      <div class="cta"><a class="btn primary" href="#inspect">Start inspecting</a></div>
+    </div>
+    <div class="kpis" aria-label="Batch totals">
+      <div><b id="sTotal">0</b><span>Inspected</span></div>
+      <div class="k-bad"><b id="sBad">0</b><span>Defective</span></div>
+      <div class="k-ok"><b id="sOk">0</b><span>Normal</span></div>
+    </div>
+    <figure class="strip" aria-label="Illustration: a steel strip with one circled defect">
+      <svg viewBox="0 0 1600 256" preserveAspectRatio="xMidYMid slice" role="img" aria-hidden="true">
+        <defs>
+          <linearGradient id="sg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#3a4852"/><stop offset=".5" stop-color="#5d6c77"/><stop offset="1" stop-color="#36434d"/></linearGradient>
+          <pattern id="br" width="6" height="5" patternUnits="userSpaceOnUse"><path d="M0 1h6M0 3.5h4" stroke="#fff" stroke-opacity=".05" stroke-width="1"/></pattern>
+          <pattern id="tk" width="80" height="22" patternUnits="userSpaceOnUse"><path d="M0 0v22M40 0v12" stroke="#8fa0ac" stroke-opacity=".5"/></pattern>
+        </defs>
+        <rect width="1600" height="256" fill="url(#sg)"/><rect width="1600" height="256" fill="url(#br)"/>
+        <rect width="1600" height="22" fill="#0a1218" fill-opacity=".55"/><rect width="1600" height="22" fill="url(#tk)"/>
+        <g stroke="#cfdae2" stroke-opacity=".22" fill="none" stroke-width="1.5"><path d="M120 190l180-14M420 80l140 10M700 205l230-9M1010 60l190 18M1340 170l180-12"/></g>
+        <path d="M1090 118q40-26 96-8t44 30q-60 20-112 8z" fill="#1b252d" fill-opacity=".75"/>
+        <g class="ring"><circle cx="1160" cy="128" r="58" fill="none" stroke="#ff7a66" stroke-width="4"/><circle cx="1160" cy="128" r="70" fill="none" stroke="#ff7a66" stroke-opacity=".35" stroke-width="2"/>
+          <rect x="1236" y="38" width="260" height="38" rx="6" fill="#0a1218"/><text x="1252" y="63" fill="#ffb4a8" font-size="20" font-weight="600" font-family="Barlow,sans-serif">Defect found · 116 px</text><path d="M1236 70l-28 30" stroke="#ff7a66" stroke-width="2"/></g>
+        <rect class="scan" x="0" y="0" width="4" height="256" fill="#52b4dd"/>
+      </svg>
+    </figure>
+  </div>
+</section>
+
+<main class="wrap" id="inspect">
+  <div class="work">
+    <div class="col">
+      <section class="panel viewer" aria-label="Inspection">
+        <div class="bay">
+          <div class="ruler" id="ruler" aria-hidden="true"></div>
+          <div class="stage" id="stage">
+            <img id="view" alt="Inspected steel strip" class="hidden">
+            <div class="scanline"></div>
+            <div id="drop" tabindex="0" role="button" aria-label="Choose steel strip images">
+              <div><strong>Drop steel-strip images here, or choose files</strong>
+              <small>JPG, PNG, BMP or TIFF · up to 20 images · you can also paste from the clipboard</small></div>
+            </div>
+          </div>
+        </div>
+        <input id="file" type="file" accept="image/*" multiple class="hidden">
+        <div class="toolbar">
+          <div class="tabs" role="tablist" aria-label="Image view">
+            <button role="tab" data-t="annotated" aria-selected="true">Defects circled</button>
+            <button role="tab" data-t="mask" id="maskTab" class="hidden" aria-selected="false">U-Net mask</button>
+            <button role="tab" data-t="heatmap" aria-selected="false">Heat-map</button>
+            <button role="tab" data-t="original" aria-selected="false">Original</button>
+          </div>
+          <div class="push">
+            <button id="add">Add images</button>
+            <button id="dl" class="primary" disabled>Download image</button>
+          </div>
+        </div>
+      </section>
+
+      <section class="panel" id="batch" aria-label="Batch report">
+        <div class="panel-head">
+          <h2>Batch report</h2>
+          <div class="push">
+            <button id="print" disabled>Print report</button>
+            <button id="csv" disabled>Export CSV</button>
+            <button id="clear" disabled>Clear all</button>
+          </div>
+        </div>
+        <div class="tablewrap" id="list"><p class="empty">Images you add appear here. Select a row to view it.</p></div>
+      </section>
+    </div>
+
+    <aside class="col side">
+      <section class="panel" aria-live="polite">
+        <h2>Result</h2>
+        <div class="verdict">
+          <span id="badge" class="vword idle">No image yet</span>
+          <div class="meter">
+            <div class="track"><div id="fill" class="fill"></div><div id="tick" class="tick" style="left:50%"></div></div>
+            <small id="probtxt">Add an image to see the defect probability.</small>
+          </div>
+        </div>
+        <p class="note" id="note"></p>
+        <div id="regions"></div>
+        <p class="note" id="sizewarn"></p>
+        <p class="note" id="locwarn"></p>
+        <p id="status" class="note"></p>
+      </section>
+
+      <section class="panel">
+        <h2>Settings</h2>
+        <label for="thr">Decision threshold <span id="thrv"></span></label>
+        <input id="thr" type="range" min="0.05" max="0.95" step="0.01" value="0.5">
+        <div class="presets">
+          <button type="button" id="pStd">Standard 0.50</button>
+          <button type="button" id="pHigh">High recall</button>
+        </div>
+        <div class="hint">Lower catches more defects but raises false alarms. High recall misses the fewest defects.</div>
+
+        <label for="sens">Circle tightness <span id="sensv"></span></label>
+        <input id="sens" type="range" min="0.3" max="0.9" step="0.05" value="0.7">
+        <div class="hint" id="sensHint">Higher gives fewer, smaller circles on the strongest spots.</div>
+
+        <div id="modeWrap" class="hidden">
+          <label for="mode">Locating method</label>
+          <select id="mode">
+            <option value="auto">U-Net segmentation (precise)</option>
+            <option value="gradcam">Grad-CAM (approximate)</option>
+          </select>
+        </div>
+      </section>
+    </aside>
+  </div>
+
+
+  <section class="panel how" id="how" aria-label="How it works">
+    <h2>How an inspection works</h2>
+    <ol>
+      <li><b>Upload</b><p>Choose, drop or paste strip photos. Up to 20 per batch.</p></li>
+      <li><b>Resize</b><p>Every strip is scaled from 1600×256 to 800×128 pixels, the size the network expects.</p></li>
+      <li><b>Remove noise</b><p>A 3×3 median filter smooths sensor noise while keeping thin scratches and cracks sharp.</p></li>
+      <li><b>Boost contrast</b><p>Histogram equalization makes the defect stand out from the steel background, then pixel values are scaled to 0–1.</p></li>
+      <li><b>Classify</b><p>MobileNetV2 returns the probability that the strip is defective. It is compared with your decision threshold.</p></li>
+      <li><b>Locate</b><p>A U-Net predicts defect pixels. Without it, a Grad-CAM attention map points to the likely area instead.</p></li>
+    </ol>
+    <div class="specs"><span>Model <b id="spModel">–</b></span><span>Network input <b>800×128 grayscale</b></span><span>Strip format <b>1600×256 (Severstal)</b></span><span>Version <b id="spVer">–</b></span></div>
+  </section>
+
+  <section class="panel" id="data" aria-label="Training data">
+    <h2>What it was trained on</h2>
+    <div class="stats three">
+      <div><b>11,804</b><span>steel strip images</span></div>
+      <div><b>9,443 / 2,361</b><span>training / test split</span></div>
+      <div><b>50 / 50</b><span>normal vs defective (5,902 each)</span></div>
+    </div>
+    <h3>Defective strips by defect type</h3>
+    <div class="types">
+      <div><span>Scrapes</span><div class="bar"><i style="width:100%"></i></div><em>4,463</em></div>
+      <div><span>Pitted</span><div class="bar"><i style="width:17.7%"></i></div><em>790</em></div>
+      <div><span>Patches</span><div class="bar"><i style="width:10.4%"></i></div><em>465</em></div>
+      <div><span>Crazing</span><div class="bar"><i style="width:4.1%"></i></div><em>184</em></div>
+    </div>
+    <p class="note">Crazing is rare in the data, so the model has seen fewer examples of it. Expect less reliable results on that type.</p>
+  </section>
+
+  <section class="panel" id="limits" aria-label="Limits">
+    <h2>What to keep in mind</h2>
+    <ul class="limits">
+      <li><b>It is a screening aid.</b> About 1 in 10 defective strips can be missed at the standard threshold. Choose “High recall” (threshold 0.30) when missing a defect costs more than a false alarm.</li>
+      <li><b>Circles are a guide.</b> The U-Net outlines are approximate (validation Dice about 0.42), so use them to know where to look, not to measure a defect.</li>
+      <li><b>Image format matters.</b> Results are most reliable on 1600×256 Severstal-style strips. Other sizes still run, with a warning.</li>
+    </ul>
+  </section>
+</main>
+<div id="printarea"></div>
+
+<footer>
+  <div class="wrap foot">
+    <div><div class="fb">Steel Defect Finder</div><p>Automated surface-defect screening for steel strips, built on MobileNetV2 and U-Net.</p></div>
+    <div><b>Sections</b><a href="#inspect">Inspect</a><a href="#how">How it works</a><a href="#data">Training data</a></div>
+    <div><b>Please note</b><p>This is a screening aid. Defective results should be confirmed by a qualified inspector.</p></div>
+  </div>
+</footer>
+
+<script>
+const $ = id => document.getElementById(id);
+const MAX_FILES = 20;
+let items = [], sel = -1, tab = "annotated", timer = null, gen = 0, nextId = 1;
+let cfg = {threshold:.5, high_recall_threshold:.3};
+
+const esc = s => String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+function setThr(v){ $("thr").value = v; $("thrv").textContent = (+v).toFixed(2); }
+function setSens(v){ $("sensv").textContent = (+v).toFixed(2); }
+function sys(ok, text){ $("dot").className = "dot " + (ok ? "on" : "off"); $("sys").textContent = text; }
+
+sys(false, "Loading model…");
+Engine.load().then(c => {
+  cfg = c; setThr(c.threshold);
+  if (c.unet_available) $("modeWrap").classList.remove("hidden");
+  sys(true, "Model ready · runs in your browser");
+  $("spModel").textContent = c.model; $("spVer").textContent = c.version || "1.0";
+}).catch(e => { console.error(e); sys(false, "Model failed to load · see console (F12)"); });
+setThr(0.5); setSens(0.7); buildRuler(1600);
+
+function buildRuler(w){
+  const r = $("ruler"); r.innerHTML = "";
+  [0, .25, .5, .75, 1].forEach((f, i) => {
+    const s = document.createElement("span");
+    s.textContent = Math.round(w * f) + " px";
+    s.style.left = i === 4 ? "auto" : (f * 100) + "%";
+    if (i === 4) s.style.right = "0";
+    r.appendChild(s);
+  });
+}
+
+/* ---------- input ---------- */
+const drop = $("drop");
+drop.onclick = () => $("file").click();
+drop.onkeydown = e => { if (e.key === "Enter" || e.key === " "){ e.preventDefault(); $("file").click(); } };
+$("add").onclick = () => $("file").click();
+$("file").onchange = e => { addFiles(e.target.files); e.target.value = ""; };
+["dragenter","dragover"].forEach(ev => drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.add("over"); }));
+["dragleave","drop"].forEach(ev => drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.remove("over"); }));
+drop.addEventListener("drop", e => addFiles(e.dataTransfer.files));
+document.addEventListener("dragover", e => e.preventDefault());
+document.addEventListener("drop", e => { if (e.target !== drop && !drop.contains(e.target)){ e.preventDefault(); addFiles(e.dataTransfer.files); } });
+
+function addFiles(fl){
+  const imgs = [...fl].filter(f => f.type.startsWith("image/"));
+  if (!imgs.length){ $("status").innerHTML = '<span class="err">Those files are not images. Choose JPG, PNG, BMP or TIFF.</span>'; return; }
+  const room = MAX_FILES - items.length;
+  if (imgs.length > room) $("status").textContent = `Only ${Math.max(room,0)} more image(s) fit in a batch of ${MAX_FILES}; the rest were skipped.`;
+  else $("status").textContent = "";
+  imgs.slice(0, Math.max(room, 0)).forEach(f => items.push({id: nextId++, file: f, name: f.name, state: "wait", data: null, error: ""}));
+  if (sel < 0 && items.length) sel = 0;
+  renderList(); processQueue();
+}
+
+/* ---------- processing ---------- */
+async function processQueue(forceAll){
+  const my = ++gen;
+  if (forceAll) items.forEach(i => { if (i.state !== "wait") i.state = "wait"; });
+  for (const it of items){
+    if (my !== gen) return;
+    if (it.state !== "wait") continue;
+    it.state = "busy"; renderList(); if (items[sel] === it) renderResult();
+    try{
+      const j = await Engine.analyze(it.file, $("thr").value, $("sens").value, $("mode").value);
+      if (my !== gen){ it.state = "wait"; return; }
+      it.data = j; it.state = "done"; it.error = "";
+    }catch(e){
+      if (my !== gen){ it.state = "wait"; return; }
+      it.state = "error"; it.error = e.message || "Request failed";
+    }
+    renderList(); if (items[sel] === it) renderResult();
+  }
+}
+function later(){ clearTimeout(timer); timer = setTimeout(() => { if (items.length) processQueue(true); }, 400); }
+
+/* ---------- controls ---------- */
+$("thr").oninput = () => { setThr($("thr").value); later(); };
+$("sens").oninput = () => { setSens($("sens").value); later(); };
+$("mode").onchange = () => later();
+$("pStd").onclick = () => { setThr(0.5); later(); };
+$("pHigh").onclick = () => { setThr(cfg.high_recall_threshold); later(); };
+
+document.querySelectorAll(".tabs [role=tab]").forEach(b => b.onclick = () => {
+  tab = b.dataset.t; syncTabs(); showImage();
+});
+function syncTabs(){ document.querySelectorAll(".tabs [role=tab]").forEach(x => x.setAttribute("aria-selected", x.dataset.t === tab)); }
+
+$("dl").onclick = () => {
+  const it = items[sel]; if (!it || !it.data) return;
+  const a = document.createElement("a");
+  a.href = it.data.images[tab] || it.data.images.annotated;
+  a.download = it.name.replace(/\.[^.]+$/, "") + "_" + tab + ".jpg"; a.click();
+};
+$("csv").onclick = () => {
+  const rows = [["file","verdict","p_defective","threshold","defect_count","defects (x:y:size_px)","ms"]];
+  items.filter(i => i.state === "done").forEach(i => {
+    const d = i.data;
+    rows.push([i.name, d.verdict, d.probability, d.threshold, d.regions.length,
+      d.regions.map(r => r.x + ":" + r.y + ":" + (r.a === r.b ? r.a * 2 : r.a * 2 + "x" + r.b * 2)).join(" | "), d.elapsed_ms]);
+  });
+  const csv = rows.map(r => r.map(c => '"' + String(c).replace(/"/g, '""') + '"').join(",")).join("\r\n");
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob(["\ufeff" + csv], {type:"text/csv"}));
+  a.download = "inspection_report.csv"; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+};
+$("clear").onclick = () => { gen++; items = []; sel = -1; $("status").textContent = ""; renderList(); renderResult(); };
+
+/* ---------- render ---------- */
+function renderList(){
+  const done = items.filter(i => i.state === "done");
+  const bad = done.filter(i => i.data.verdict === "DEFECTIVE").length;
+  $("sTotal").textContent = done.length; $("sBad").textContent = bad; $("sOk").textContent = done.length - bad;
+  $("csv").disabled = !done.length; $("print").disabled = !done.length; $("clear").disabled = !items.length;
+  if (!items.length){ $("list").innerHTML = '<p class="empty">Images you add appear here. Select a row to view it.</p>'; return; }
+  $("list").innerHTML = "<table><thead><tr><th>File</th><th>Result</th><th>P(defective)</th><th>Defects</th></tr></thead><tbody>" +
+    items.map((i, k) => {
+      let chip, p = "–", n = "–";
+      if (i.state === "done"){ const bd = i.data.verdict === "DEFECTIVE"; chip = `<span class="chip ${bd ? "bad" : "ok"}">${bd ? "Defective" : "Normal"}</span>`; p = i.data.probability.toFixed(3); n = i.data.regions.length; }
+      else if (i.state === "error") chip = '<span class="chip bad">Failed</span>';
+      else if (i.state === "busy") chip = '<span class="chip wait"><span class="spin"></span>Analysing</span>';
+      else chip = '<span class="chip wait">Waiting</span>';
+      return `<tr class="row" tabindex="0" data-k="${k}" ${k === sel ? 'aria-current="true"' : ""}><td>${esc(i.name)}</td><td>${chip}</td><td>${p}</td><td>${n}</td></tr>`;
+    }).join("") + "</tbody></table>";
+  document.querySelectorAll("tr.row").forEach(r => {
+    const go = () => { sel = +r.dataset.k; renderList(); renderResult(); };
+    r.onclick = go; r.onkeydown = e => { if (e.key === "Enter" || e.key === " "){ e.preventDefault(); go(); } };
+  });
+}
+
+function renderResult(){
+  const it = items[sel];
+  const badge = $("badge");
+  $("stage").classList.toggle("busy", !!it && it.state === "busy");
+  if (!it){
+    badge.textContent = "No image yet"; badge.className = "vword idle";
+    $("fill").style.width = "0"; $("probtxt").textContent = "Add an image to see the defect probability.";
+    ["note","sizewarn","locwarn"].forEach(k => $(k).textContent = ""); $("regions").innerHTML = "";
+    $("view").classList.add("hidden"); drop.classList.remove("hidden"); $("dl").disabled = true;
+    $("maskTab").classList.add("hidden"); buildRuler(1600); return;
+  }
+  if (it.state !== "done"){
+    drop.classList.add("hidden");
+    if (it.state === "error"){
+      badge.textContent = "Failed"; badge.className = "vword bad";
+      $("probtxt").textContent = ""; $("regions").innerHTML = ""; $("status").innerHTML = '<span class="err">' + esc(it.name + ": " + it.error) + "</span>";
+    } else {
+      badge.textContent = "Analysing…"; badge.className = "vword idle"; $("probtxt").textContent = it.name;
+      $("regions").innerHTML = "";
+    }
+    $("dl").disabled = true; return;
+  }
+  const d = it.data, bad = d.verdict === "DEFECTIVE";
+  $("status").textContent = "";
+  badge.textContent = bad ? "Defective" : "Normal"; badge.className = "vword " + (bad ? "bad" : "ok");
+  $("fill").style.width = (d.probability * 100) + "%"; $("tick").style.left = "calc(" + (d.threshold * 100) + "% - 1px)";
+  $("probtxt").textContent = `P(defective) ${d.probability.toFixed(3)} · threshold ${d.threshold.toFixed(2)} · ${d.elapsed_ms} ms`;
+  $("note").textContent = d.note || "";
+
+  $("regions").innerHTML = d.regions.length
+    ? "<table><thead><tr><th>#</th><th>Centre (x, y)</th><th>Shape and size</th><th>Confidence</th></tr></thead><tbody>" +
+      d.regions.map((r, i) => `<tr><td>${i + 1}</td><td>${r.x}, ${r.y}</td><td>${r.shape === "circle" ? "circle, " + (2 * r.a) + " px wide" : "ellipse, " + (2 * r.a) + "×" + (2 * r.b) + " px"}</td><td>${(r.strength * 100).toFixed(0)}%</td></tr>`).join("") + "</tbody></table>"
+    : `<p class="note">${bad ? "Defective, but no tight hot-spot at this tightness. Lower “Circle tightness”." : "No defect found, so nothing is circled. The heat-map tab shows where the model looked."}</p>`;
+  $("sizewarn").textContent = d.expected_size ? "" : `This image is ${d.size.width}×${d.size.height}. The model was trained on 1600×256 strips, so the result may be less reliable.`;
+  const un = d.localizer === "unet";
+  $("sens").disabled = un;
+  $("sensHint").textContent = un ? "Not used with the U-Net; outlines come straight from its mask." : "Higher gives fewer, smaller circles on the strongest spots.";
+  $("locwarn").textContent = un ? "Shapes come from the U-Net mask (predicted defect pixels)."
+    : "Locations are approximate: circles come from the classifier’s attention map (Grad-CAM), not a pixel-accurate mask.";
+  const hasMask = !!d.images.mask;
+  $("maskTab").classList.toggle("hidden", !hasMask);
+  if (!hasMask && tab === "mask") tab = "annotated";
+  syncTabs(); buildRuler(d.size.width); $("dl").disabled = false; showImage();
+}
+function showImage(){
+  const it = items[sel];
+  if (!it || !it.data){ return; }
+  drop.classList.add("hidden");
+  const v = $("view"); v.src = it.data.images[tab] || it.data.images.annotated; v.classList.remove("hidden");
+}
+
+/* ---------- paste + print report ---------- */
+document.addEventListener("paste", e => {
+  const fs = [...(e.clipboardData ? e.clipboardData.files : [])];
+  if (fs.length){ e.preventDefault(); addFiles(fs); }
+});
+const inspId = "INS-" + new Date().toISOString().slice(0,10).replace(/-/g,"") + "-" + Math.random().toString(36).slice(2,6).toUpperCase();
+$("print").onclick = () => {
+  const done = items.filter(i => i.state === "done"); if (!done.length) return;
+  const bad = done.filter(i => i.data.verdict === "DEFECTIVE").length;
+  $("printarea").innerHTML = `<h1>Steel surface inspection report</h1>
+    <div class="meta">Report ${inspId} · ${esc(new Date().toLocaleString())} · ${done.length} strip(s) inspected · ${bad} defective · ${done.length - bad} normal · threshold ${(+$("thr").value).toFixed(2)}</div>` +
+    done.map(i => { const d = i.data, b = d.verdict === "DEFECTIVE";
+      return `<div class="item"><div><b>${esc(i.name)}</b> – <span class="v ${b ? "bad" : "ok"}">${b ? "DEFECTIVE" : "NORMAL"}</span> (P = ${d.probability.toFixed(3)}, ${d.regions.length} defect(s) marked)</div>
+        <img src="${d.images.annotated}" alt="">` +
+        (d.regions.length ? "<table><tr><th>#</th><th>Centre (x, y)</th><th>Size</th><th>Confidence</th></tr>" + d.regions.map((r,k) => `<tr><td>${k+1}</td><td>${r.x}, ${r.y}</td><td>${2*r.a}×${2*r.b} px</td><td>${(r.strength*100).toFixed(0)}%</td></tr>`).join("") + "</table>" : "") + "</div>"; }).join("") +
+    '<p class="meta">Automated screening result. Defective strips should be confirmed by a qualified inspector.</p>';
+  window.print();
+};
+renderList(); renderResult();
+</script>
+</body>
+</html>
